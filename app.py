@@ -325,7 +325,7 @@ def api_stats():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="OpenCode Session Browser")
-    parser.add_argument("--mdns-domain", help="mDNS domain name (e.g., intme-sessions.local)")
+    parser.add_argument("--hostname", default="0.0.0.0", help="Hostname/IP to bind to (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=5000, help="Port to listen on")
     args = parser.parse_args()
 
@@ -337,40 +337,6 @@ if __name__ == "__main__":
     else:
         print("⚠️  No auth - set OPENCODE_SERVER_USERNAME and OPENCODE_SERVER_PASSWORD")
     
-    # mDNS setup
-    zeroconf_service = None
-    if args.mdns_domain:
-        try:
-            from zeroconf import ServiceInfo, Zeroconf
-            hostname = socket.gethostname()
-            local_ip = socket.gethostbyname(hostname)
-            
-            service_type = "_http._tcp.local."
-            service_name = f"{args.mdns_domain}.{service_type}"
-            
-            info = ServiceInfo(
-                service_type,
-                service_name,
-                addresses=[socket.inet_aton(local_ip)],
-                port=args.port,
-                properties={"path": "/"},
-            )
-            
-            zeroconf = Zeroconf()
-            zeroconf.register_service(info)
-            zeroconf_service = zeroconf
-            
-            print(f"🌐 mDNS: http://{args.mdns_domain}:{args.port}")
-            print(f"🌐 LAN:  http://{local_ip}:{args.port}")
-        except ImportError:
-            print("⚠️  zeroconf not installed - run: pip install zeroconf")
-            print(f"🌐 LAN:  http://0.0.0.0:{args.port}")
-    else:
-        print(f"🌐 LAN:  http://0.0.0.0:{args.port}")
+    print(f"🌐 Server: http://{args.hostname}:{args.port}")
     
-    try:
-        app.run(host="0.0.0.0", port=args.port, debug=True, use_reloader=False)
-    finally:
-        if zeroconf_service:
-            zeroconf_service.unregister_all_services()
-            zeroconf_service.close()
+    app.run(host=args.hostname, port=args.port, debug=True, use_reloader=False)
