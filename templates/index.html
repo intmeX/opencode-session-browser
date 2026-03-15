@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpenCode Session Browser</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+.tab-active { border-bottom: 2px solid #3b82f6; color: #3b82f6; }
+.tab-inactive { border-bottom: 2px solid transparent; color: #6b7280; }
+.tab-inactive:hover { color: #1f2937; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-gray-50 to-blue-50 min-h-screen" x-data="app()" x-init="init()">
+
+<!-- Header -->
+<header class="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-10">
+  <div class="px-6 py-4">
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center shadow-lg">
+        <svg class="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900">OpenCode 会话浏览器</h1>
+        <p class="text-sm text-gray-600">浏览和恢复历史会话</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- Tabs -->
+<div class="px-6 mt-6">
+  <div class="border-b border-gray-200">
+    <nav class="-mb-px flex space-x-8">
+      <button @click="activeTab='sessions'" :class="activeTab==='sessions'?'tab-active':'tab-inactive'" class="py-3 px-1 font-medium text-sm transition">
+        会话列表
+      </button>
+      <button @click="activeTab='stats';loadStats()" :class="activeTab==='stats'?'tab-active':'tab-inactive'" class="py-3 px-1 font-medium text-sm transition">
+        数据统计
+      </button>
+    </nav>
+  </div>
+</div>
+
+<!-- Sessions Tab -->
+<div x-show="activeTab==='sessions'" class="px-6 py-6">
+  
+  <!-- Filters -->
+  <div class="bg-white rounded-xl shadow-sm p-5 mb-6 border border-gray-200">
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">项目筛选</label>
+        <select x-model="filters.project_id" @change="pagination.page=1;loadSessions()" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+          <option value="">全部项目</option>
+          <template x-for="p in projects" :key="p.id">
+            <option :value="p.id" x-text="p.name+' ('+p.session_count+')'"></option>
+          </template>
+        </select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-sm font-medium text-gray-700 mb-2">搜索标题</label>
+        <input type="text" x-model="filters.search" @input="debounceSearch()" placeholder="输入关键词..." class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+      </div>
+      <div class="flex items-end">
+        <label class="flex items-center space-x-2 cursor-pointer">
+          <input type="checkbox" x-model="filters.show_sub" @change="pagination.page=1;loadSessions()" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+          <span class="text-sm text-gray-700">显示子会话</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div x-show="loading" class="text-center py-16">
+    <div class="inline-block animate-spin rounded-full h-10 w-10 border-4 border-blue-600 border-t-transparent"></div>
+    <p class="text-gray-600 mt-3">加载中...</p>
+  </div>
+
+  <!-- Sessions Table -->
+  <div x-show="!loading" class="bg-white rounded-xl shadow-sm overflow-hidden border border-gray-200">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gradient-to-r from-gray-50 to-blue-50">
+          <tr>
+            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Session ID</th>
+            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">标题</th>
+            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">项目</th>
+            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">创建时间</th>
+            <th class="px-6 py-4 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">消息数</th>
+            <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">代码变更</th>
+            <th class="px-6 py-4 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">操作</th>
+          </tr>
+        </thead>
+        <tbody class="bg-white divide-y divide-gray-100">
+          <template x-for="s in sessions" :key="s.id">
+            <tr class="hover:bg-blue-50 transition-colors">
+              <td class="px-6 py-4">
+                <div class="flex items-center space-x-2">
+                  <code class="text-xs bg-gray-100 px-2 py-1 rounded font-mono text-gray-700" x-text="s.id"></code>
+                  <span x-show="s.is_subagent" class="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-medium">子</span>
+                </div>
+              </td>
+              <td class="px-6 py-4">
+                <div class="text-sm text-gray-900 font-medium" x-text="s.title"></div>
+              </td>
+              <td class="px-6 py-4">
+                <div class="text-sm text-gray-900" x-text="s.project_name"></div>
+                <div class="text-xs text-gray-500 truncate max-w-xs" x-text="s.project_path"></div>
+              </td>
+              <td class="px-6 py-4 text-sm text-gray-600 whitespace-nowrap" x-text="s.time_created"></td>
+              <td class="px-6 py-4 text-center">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800" x-text="s.message_count"></span>
+              </td>
+              <td class="px-6 py-4 text-sm whitespace-nowrap">
+                <span class="text-green-600 font-medium" x-text="'+'+s.summary_additions"></span>
+                <span class="text-red-600 font-medium ml-2" x-text="'-'+s.summary_deletions"></span>
+                <span class="text-gray-400 ml-2" x-text="'('+s.summary_files+'f)'"></span>
+              </td>
+              <td class="px-6 py-4">
+                <div class="flex items-center justify-center space-x-2">
+                  <button @click="copyId(s.id)" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition shadow-sm">
+                    复制 ID
+                  </button>
+                  <button @click="copyPowerShell(s.id, s.directory)" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium rounded-lg transition shadow-sm">
+                    复制 PS
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    <div class="bg-gray-50 px-6 py-4 border-t border-gray-200 flex items-center justify-between">
+      <div class="text-sm text-gray-700">
+        共 <span class="font-semibold text-gray-900" x-text="pagination.total"></span> 个会话
+      </div>
+      <div class="flex items-center space-x-2">
+        <button @click="prevPage()" :disabled="pagination.page<=1" class="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100 transition">
+          上一页
+        </button>
+        <span class="px-4 py-2 text-sm text-gray-700">
+          第 <span class="font-semibold" x-text="pagination.page"></span> / <span x-text="pagination.total_pages"></span> 页
+        </span>
+        <button @click="nextPage()" :disabled="pagination.page>=pagination.total_pages" class="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100 transition">
+          下一页
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recovery Hint -->
+  <div class="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-5">
+    <div class="flex items-start space-x-3">
+      <div class="flex-shrink-0">
+        <svg class="h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+      </div>
+      <div class="flex-1">
+        <h3 class="text-sm font-semibold text-blue-900 mb-2">恢复会话</h3>
+        <p class="text-sm text-blue-800 mb-2">复制 Session ID 后，在终端运行：</p>
+        <code class="block bg-blue-100 text-blue-900 px-4 py-2 rounded-lg text-sm font-mono">opencode --session &lt;session_id&gt;</code>
+        <p class="text-sm text-blue-800 mt-3">或点击"复制 PS"按钮，直接在 PowerShell 中粘贴运行（自动切换到项目目录）</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Statistics Tab -->
+<div x-show="activeTab==='stats'" class="px-6 py-6">
+  
+  <!-- Loading -->
+  <div x-show="statsLoading" class="text-center py-16">
+    <div class="inline-block animate-spin rounded-full h-10 w-10 border-4 border-blue-600 border-t-transparent"></div>
+    <p class="text-gray-600 mt-3">加载统计数据...</p>
+  </div>
+
+  <div x-show="!statsLoading && stats.overview.total_sessions">
+    <!-- Overview Cards -->
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+      <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-200">
+        <div class="text-sm font-medium text-gray-600 mb-1">总会话数</div>
+        <div class="text-3xl font-bold text-gray-900" x-text="stats.overview.total_sessions"></div>
+        <div class="text-xs text-gray-500 mt-2" x-text="'主: '+stats.overview.main_sessions+' | 子: '+stats.overview.sub_sessions"></div>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-200">
+        <div class="text-sm font-medium text-gray-600 mb-1">总消息数</div>
+        <div class="text-3xl font-bold text-gray-900" x-text="fmt(stats.overview.total_messages)"></div>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-200">
+        <div class="text-sm font-medium text-gray-600 mb-1">总 Token</div>
+        <div class="text-3xl font-bold text-gray-900" x-text="fmt(stats.overview.total_input_tokens+stats.overview.total_output_tokens)"></div>
+        <div class="text-xs text-gray-500 mt-2" x-text="'入: '+fmt(stats.overview.total_input_tokens)+' | 出: '+fmt(stats.overview.total_output_tokens)"></div>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-200">
+        <div class="text-sm font-medium text-gray-600 mb-1">总费用</div>
+        <div class="text-3xl font-bold text-green-600" x-text="'$'+stats.overview.total_cost.toFixed(2)"></div>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-5 border border-gray-200">
+        <div class="text-sm font-medium text-gray-600 mb-1">缓存命中率</div>
+        <div class="text-3xl font-bold text-blue-600" x-text="stats.overview.cache_hit_rate+'%'"></div>
+        <div class="text-xs text-gray-500 mt-2" x-text="'读: '+fmt(stats.overview.total_cache_read)"></div>
+      </div>
+    </div>
+
+    <!-- Model Stats Table -->
+    <div class="bg-white rounded-xl shadow-sm p-6 mb-6 border border-gray-200">
+      <h3 class="text-lg font-semibold text-gray-900 mb-4">模型使用明细</h3>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead>
+            <tr class="border-b border-gray-200">
+              <th class="text-left py-3 px-4 text-gray-700 font-semibold">模型</th>
+              <th class="text-right py-3 px-4 text-gray-700 font-semibold">请求数</th>
+              <th class="text-right py-3 px-4 text-gray-700 font-semibold">输入 Token</th>
+              <th class="text-right py-3 px-4 text-gray-700 font-semibold">输出 Token</th>
+              <th class="text-right py-3 px-4 text-gray-700 font-semibold">推理 Token</th>
+              <th class="text-right py-3 px-4 text-gray-700 font-semibold">费用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="m in stats.model_stats" :key="m.model">
+              <tr class="border-b border-gray-100 hover:bg-gray-50">
+                <td class="py-3 px-4 font-mono text-xs text-gray-900" x-text="m.model"></td>
+                <td class="py-3 px-4 text-right text-gray-700" x-text="fmt(m.requests)"></td>
+                <td class="py-3 px-4 text-right text-gray-700" x-text="fmt(m.input)"></td>
+                <td class="py-3 px-4 text-right text-gray-700" x-text="fmt(m.output)"></td>
+                <td class="py-3 px-4 text-right text-gray-700" x-text="fmt(m.reasoning)"></td>
+                <td class="py-3 px-4 text-right text-green-600 font-medium" x-text="'$'+m.cost.toFixed(4)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-200">
+        <h3 class="text-lg font-semibold text-gray-900 mb-4">Token 使用量（按模型）</h3>
+        <canvas id="tokenChart"></canvas>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-200">
+        <h3 class="text-lg font-semibold text-gray-900 mb-4">Agent 类型分布</h3>
+        <canvas id="agentChart"></canvas>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-200">
+        <h3 class="text-lg font-semibold text-gray-900 mb-4">每日会话数</h3>
+        <canvas id="dailyChart"></canvas>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm p-6 border border-gray-200">
+        <h3 class="text-lg font-semibold text-gray-900 mb-4">项目会话分布（Top 10）</h3>
+        <canvas id="projectChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div x-show="toast.show" x-transition class="fixed bottom-6 right-6 bg-green-600 text-white px-5 py-3 rounded-lg shadow-xl z-50">
+  <span x-text="toast.message"></span>
+</div>
+
+<script>
+function app(){return{
+activeTab:'sessions',loading:false,statsLoading:false,projects:[],sessions:[],
+stats:{overview:{},model_stats:[],agent_stats:[],sessions_per_day:[],sessions_per_project:[]},
+filters:{project_id:'',search:'',show_sub:false},
+pagination:{page:1,per_page:50,total:0,total_pages:0},
+toast:{show:false,message:''},_t:null,_c:{},
+
+async init(){await Promise.all([this.loadProjects(),this.loadSessions()])},
+
+async loadProjects(){
+  try{this.projects=await(await fetch('/api/projects')).json()}catch(e){console.error(e)}
+},
+
+async loadSessions(){
+  this.loading=true;
+  try{
+    const p=new URLSearchParams({
+      page:this.pagination.page,per_page:this.pagination.per_page,
+      project_id:this.filters.project_id,search:this.filters.search,show_sub:this.filters.show_sub
+    });
+    const d=await(await fetch('/api/sessions?'+p)).json();
+    this.sessions=d.sessions;
+    this.pagination.total=d.total;
+    this.pagination.total_pages=d.total_pages;
+  }catch(e){console.error(e)}finally{this.loading=false}
+},
+
+async loadStats(){
+  if(this.stats.overview.total_sessions){this.$nextTick(()=>this.renderCharts());return}
+  this.statsLoading=true;
+  try{
+    this.stats=await(await fetch('/api/stats')).json();
+    this.$nextTick(()=>this.renderCharts());
+  }catch(e){console.error(e)}finally{this.statsLoading=false}
+},
+
+debounceSearch(){
+  clearTimeout(this._t);
+  this._t=setTimeout(()=>{this.pagination.page=1;this.loadSessions()},400)
+},
+
+prevPage(){if(this.pagination.page>1){this.pagination.page--;this.loadSessions()}},
+nextPage(){if(this.pagination.page<this.pagination.total_pages){this.pagination.page++;this.loadSessions()}},
+
+copyId(id){
+  navigator.clipboard.writeText(id).then(()=>this.showToast('Session ID 已复制'))
+},
+
+copyPowerShell(id,dir){
+  const cmd='cd "'+dir+'"\nopencode --session '+id;
+  navigator.clipboard.writeText(cmd).then(()=>this.showToast('PowerShell 命令已复制'))
+},
+
+showToast(m){
+  this.toast={show:true,message:m};
+  setTimeout(()=>{this.toast.show=false},2000)
+},
+
+fmt(n){return(n||0).toLocaleString()},
+
+renderCharts(){
+  const C=['#3b82f6','#10b981','#f97316','#ef4444','#8b5cf6','#eab308','#06b6d4','#ec4899'];
+  
+  // Token by model
+  const td=this.stats.model_stats.slice(0,10);
+  if(this._c.t)this._c.t.destroy();
+  this._c.t=new Chart(document.getElementById('tokenChart'),{
+    type:'bar',
+    data:{
+      labels:td.map(m=>m.model),
+      datasets:[
+        {label:'输入',data:td.map(m=>m.input),backgroundColor:'#3b82f6cc'},
+        {label:'输出',data:td.map(m=>m.output),backgroundColor:'#10b981cc'},
+        {label:'推理',data:td.map(m=>m.reasoning),backgroundColor:'#f97316cc'}
+      ]
+    },
+    options:{responsive:true,scales:{x:{stacked:true},y:{stacked:true}}}
+  });
+  
+  // Agent pie
+  const ad=this.stats.agent_stats;
+  if(this._c.a)this._c.a.destroy();
+  this._c.a=new Chart(document.getElementById('agentChart'),{
+    type:'pie',
+    data:{labels:ad.map(a=>a.agent),datasets:[{data:ad.map(a=>a.count),backgroundColor:C}]},
+    options:{responsive:true}
+  });
+  
+  // Daily line
+  const dd=this.stats.sessions_per_day.slice(-30);
+  if(this._c.d)this._c.d.destroy();
+  this._c.d=new Chart(document.getElementById('dailyChart'),{
+    type:'line',
+    data:{
+      labels:dd.map(d=>d.day),
+      datasets:[{
+        label:'会话数',data:dd.map(d=>d.count),
+        borderColor:'#3b82f6',backgroundColor:'#3b82f61a',fill:true,tension:0.3
+      }]
+    },
+    options:{responsive:true}
+  });
+  
+  // Project bar
+  const pd=this.stats.sessions_per_project.slice(0,10);
+  if(this._c.p)this._c.p.destroy();
+  this._c.p=new Chart(document.getElementById('projectChart'),{
+    type:'bar',
+    data:{
+      labels:pd.map(p=>p.name),
+      datasets:[{label:'会话数',data:pd.map(p=>p.count),backgroundColor:'#10b981cc'}]
+    },
+    options:{indexAxis:'y',responsive:true}
+  });
+}
+}}
+</script>
+</body>
+</html>
